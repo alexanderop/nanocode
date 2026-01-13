@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "pedantic": "off"
+  },
+  "rules": {
+    "no-unused-vars": "warn",
+    "no-console": "off",
+    "eqeqeq": "error",
+    "no-control-regex": "off",
+    "no-else-return": "error"
+  },
+  "env": {
+    "node": true
+  },
+  "ignorePatterns": ["node_modules", "dist", "*.config.js"]
+}

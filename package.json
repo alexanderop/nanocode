@@ -1,0 +1,28 @@
+{
+  "name": "nanocode",
+  "version": "1.0.0",
+  "description": "Minimal Claude Code alternative - TypeScript/Bun implementation",
+  "type": "module",
+  "main": "nanocode.ts",
+  "scripts": {
+    "start": "bun run nanocode.ts",
+    "dev": "bun --watch nanocode.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint && ! grep -rn '\\belse\\b' --include='*.ts' . | grep -v node_modules && echo 'No else statements found' || (echo 'Error: else statements found' && exit 1)",
+    "lint:fix": "oxlint --fix",
+    "prepare": "husky"
+  },
+  "keywords": [
+    "claude",
+    "ai",
+    "coding-assistant",
+    "cli"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^25.0.6",
+    "husky": "^9.1.7",
+    "oxlint": "^1.39.0"
+  }
+}
