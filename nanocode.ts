@@ -42,6 +42,10 @@ const BLUE = '\x1b[34m'
 const CYAN = '\x1b[36m'
 const GREEN = '\x1b[32m'
 const RED = '\x1b[31m'
+const MAGENTA = '\x1b[35m'
+
+// Depth tracking for subagent visualization
+let currentDepth = 0
 
 // Commands with descriptions
 const COMMANDS: ReadonlyMap<string, string> = new Map([
@@ -258,11 +262,15 @@ async function main(): Promise<void> {
 
 async function agentLoop(
   messages: readonly Message[],
-  systemPrompt: string
+  systemPrompt: string,
+  tools: ReadonlyMap<string, Tool> = TOOLS,
+  depth: number = 0
 ): Promise<readonly Message[]> {
-  console.log(`${DIM}[agentLoop] Starting with ${messages.length} messages${RESET}`)
-  const response = await callApi(messages, systemPrompt)
-  console.log(`${DIM}[agentLoop] Got response, stop_reason: ${response.stop_reason}${RESET}`)
+  currentDepth = depth
+  const depthLabel = depth > 0 ? `:${depth}` : ''
+  console.log(`${DIM}${indent()}[agentLoop${depthLabel}] Starting with ${messages.length} messages${RESET}`)
+  const response = await callApi(messages, systemPrompt, tools)
+  console.log(`${DIM}${indent()}[agentLoop${depthLabel}] Got response, stop_reason: ${response.stop_reason}${RESET}`)
   printResponse(response)
 
   const toolResults = await processToolCalls(response.content)
@@ -277,7 +285,9 @@ async function agentLoop(
 
   return agentLoop(
     [...newMessages, { role: 'user', content: toolResults }],
-    systemPrompt
+    systemPrompt,
+    tools,
+    depth
   )
 }
 
@@ -303,7 +313,8 @@ async function processToolCalls(
 
 async function callApi(
   messages: readonly Message[],
-  systemPrompt: string
+  systemPrompt: string,
+  tools: ReadonlyMap<string, Tool> = TOOLS
 ): Promise<ApiResponse> {
   const response = await fetch(API_URL, {
     method: 'POST',
@@ -317,7 +328,7 @@ async function callApi(
       max_tokens: 8192,
       system: systemPrompt,
       messages,
-      tools: makeSchema(TOOLS)
+      tools: makeSchema(tools)
     })
   })
 
@@ -373,6 +384,11 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map<string, Tool>([
     description: 'Run shell command',
     schema: { cmd: 'string' },
     execute: bash
+  }],
+  ['subagent', {
+    description: 'Launch autonomous agent for complex subtasks. Agent runs in isolation with fresh context.',
+    schema: { prompt: 'string', description: 'string?' },
+    execute: subagent
   }]
 ])
 
@@ -487,7 +503,63 @@ async function bash(args: Record<string, unknown>): Promise<string> {
   return (stdout + stderr).trim() || '(empty)'
 }
 
+async function subagent(args: Record<string, unknown>): Promise<string> {
+  const prompt = args.prompt as string
+  const savedDepth = currentDepth
+  const newDepth = currentDepth + 1
+
+  // Filter out subagent tool to prevent recursion
+  const filteredTools = new Map(
+    Array.from(TOOLS.entries()).filter(([name]) => name !== 'subagent')
+  )
+
+  // Print subagent start banner
+  printSubagentStart(newDepth)
+
+  // Run isolated agent loop with fresh history
+  const systemPrompt = `Concise coding assistant. cwd: ${process.cwd()}`
+  const messages = await agentLoop(
+    [{ role: 'user', content: prompt }],
+    systemPrompt,
+    filteredTools,
+    newDepth
+  )
+
+  // Print subagent end banner
+  printSubagentEnd()
+
+  // Restore parent depth
+  currentDepth = savedDepth
+
+  // Extract final assistant response
+  const lastMessage = messages[messages.length - 1]
+  if (lastMessage?.role === 'assistant' && Array.isArray(lastMessage.content)) {
+    const textBlocks = (lastMessage.content as readonly ContentBlock[])
+      .filter((b): b is TextBlock => b.type === 'text')
+    return textBlocks.map(b => b.text).join('\n') || 'Agent completed with no output'
+  }
+
+  return 'Agent completed'
+}
+
 // --- Display Helpers ---
+
+function indent(): string {
+  return '  '.repeat(currentDepth)
+}
+
+function printSubagentStart(depth: number): void {
+  const width = Math.min(process.stdout.columns || 80, 60)
+  const label = depth > 1 ? ` Subagent (depth ${depth}) ` : ' Subagent '
+  const padding = '─'.repeat(Math.max(0, width - label.length - 2))
+  console.log(`\n${MAGENTA}╭─${BOLD}${label}${RESET}${MAGENTA}${padding}${RESET}`)
+}
+
+function printSubagentEnd(): void {
+  const width = Math.min(process.stdout.columns || 80, 60)
+  const padding = '─'.repeat(Math.max(0, width - 12))
+  console.log(`${MAGENTA}╰─${DIM} Completed ${RESET}${MAGENTA}${padding}${RESET}\n`)
+}
 
 function printCommands(): void {
   console.log(`\n${BOLD}Available commands:${RESET}`)
@@ -507,21 +579,25 @@ function renderMarkdown(text: string): string {
 }
 
 function printResponse(response: ApiResponse): void {
+  const color = currentDepth > 0 ? MAGENTA : CYAN
+  const prefix = indent()
   for (const block of response.content) {
     if (block.type === 'text') {
-      console.log(`\n${CYAN}⏺${RESET} ${renderMarkdown(block.text)}`)
+      console.log(`\n${prefix}${color}⏺${RESET} ${renderMarkdown(block.text)}`)
     }
   }
 }
 
 function printToolCall(name: string, args: Record<string, unknown>, result: string): void {
+  const color = currentDepth > 0 ? MAGENTA : GREEN
+  const prefix = indent()
   const argPreview = String(Object.values(args)[0] ?? '').slice(0, 50)
-  console.log(`\n${GREEN}⏺ ${name.charAt(0).toUpperCase() + name.slice(1)}${RESET}(${DIM}${argPreview}${RESET})`)
+  console.log(`\n${prefix}${color}⏺ ${name.charAt(0).toUpperCase() + name.slice(1)}${RESET}(${DIM}${argPreview}${RESET})`)
 
   const lines = result.split('\n')
   const preview = lines[0].slice(0, 60) +
     (lines.length > 1 ? ` ... +${lines.length - 1} lines` : lines[0].length > 60 ? '...' : '')
-  console.log(`  ${DIM}⎿  ${preview}${RESET}`)
+  console.log(`${prefix}  ${DIM}⎿  ${preview}${RESET}`)
 }
 
 main()
